@@ -290,3 +290,35 @@ def setup_treeview_style():
     )
     style.map("Treeview.Heading", background=[("active", border)])
     style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+
+
+# -------------------------------------------------------------
+# Window sizing that respects Windows display scaling (125%, 150%, ...)
+# -------------------------------------------------------------
+TASKBAR_RESERVE = 80   # physical pixels kept free for the taskbar and title bar
+
+
+def fit_geometry(window, width, height, parent=None):
+    """Return a geometry string for `window` that fits on the screen.
+
+    CustomTkinter multiplies width/height by the display scaling but uses x/y as real pixels,
+    so a 1320x840 window becomes 1650x1050 pixels at 125% and would not fit a 1366x768 or
+    1920x1080 laptop. The size is shrunk to fit, and the window is centred on `parent`
+    (or the screen) using real pixels.
+    """
+    try:
+        scale = float(window._get_window_scaling())
+    except Exception:
+        scale = 1.0
+    screen_w, screen_h = window.winfo_screenwidth(), window.winfo_screenheight()
+    w = max(200, min(width, int((screen_w - 20) / scale)))
+    h = max(150, min(height, int((screen_h - TASKBAR_RESERVE) / scale)))
+    real_w, real_h = int(w * scale), int(h * scale)
+    if parent is not None and parent.winfo_ismapped():
+        x = parent.winfo_rootx() + (parent.winfo_width() - real_w) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - real_h) // 2
+    else:
+        x, y = (screen_w - real_w) // 2, (screen_h - TASKBAR_RESERVE - real_h) // 2
+    x = min(max(0, x), max(0, screen_w - real_w))
+    y = min(max(0, y), max(0, screen_h - TASKBAR_RESERVE - real_h))
+    return w, h, f"{w}x{h}+{x}+{y}"

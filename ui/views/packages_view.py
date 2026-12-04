@@ -4,6 +4,7 @@ plans that are referenced by payment records).
 """
 
 import customtkinter as ctk
+from core.common import format_taka
 from ui.theme import (
     set_enabled,
     COLORS, F, button, card, page_header, selection_bar, table,
@@ -55,7 +56,7 @@ class PackagesView(ctk.CTkFrame):
         ctk.CTkLabel(c, text=p["package_name"], font=F(13, "bold"), text_color=COLORS["text"], anchor="w").pack(anchor="w", padx=16, pady=(14, 0))
         price = ctk.CTkFrame(c, fg_color="transparent")
         price.pack(anchor="w", padx=16, pady=(6, 0))
-        ctk.CTkLabel(price, text=f"${p['fee']:,.2f}", font=F(24, "bold"), text_color=COLORS["primary"]).pack(side="left")
+        ctk.CTkLabel(price, text=format_taka(p['fee']), font=F(24, "bold"), text_color=COLORS["primary"]).pack(side="left")
         ctk.CTkLabel(price, text=f" / {p['duration_days']} days", font=F(12), text_color=COLORS["text_muted"]).pack(side="left", anchor="s", pady=(0, 4))
         active = p.get("active_subscribers", 0)
         ctk.CTkLabel(c, text=f"● {active} active member{'s' if active != 1 else ''}", font=F(12, "bold"),
@@ -74,7 +75,7 @@ class PackagesView(ctk.CTkFrame):
         clear_tree(self.tree)
         for i, p in enumerate(self.packages_cache):
             insert_row(self.tree, p["package_id"], (
-                p["package_id"], p["package_name"], f"{p['duration_days']} days", f"${p['fee']:,.2f}",
+                p["package_id"], p["package_name"], f"{p['duration_days']} days", format_taka(p['fee']),
                 f"{p.get('active_subscribers', 0)} / {p.get('total_subscriptions', 0)}", p["description"],
             ), i)
         self.on_select(None)
@@ -88,7 +89,7 @@ class PackagesView(ctk.CTkFrame):
         if pkg:
             refs = pkg.get("total_subscriptions", 0)
             note = f"used by {refs} payment record(s), cannot be deleted" if refs else "not used yet, can be deleted"
-            self.lbl_selected.configure(text=f"{pkg['package_name']}  ·  ${pkg['fee']:,.2f} / {pkg['duration_days']} days  ·  {note}",
+            self.lbl_selected.configure(text=f"{pkg['package_name']}  ·  {format_taka(pkg['fee'])} / {pkg['duration_days']} days  ·  {note}",
                                         text_color=COLORS["text"])
         else:
             self.lbl_selected.configure(text=f"{len(self.packages_cache)} plans · select a row for actions",

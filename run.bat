@@ -1,5 +1,5 @@
 @echo off
-rem IronPulse - run on Windows without Docker
+rem IronPulse - run on Windows
 rem First run creates a virtual environment and installs the requirements.
 cd /d "%~dp0"
 

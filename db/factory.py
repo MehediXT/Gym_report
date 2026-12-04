@@ -14,7 +14,7 @@ backend = "json"  -> JSON file only
 import os
 import json
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project folder
 CONFIG_FILE = os.path.join(BASE_DIR, "db_config.json")
 
 DEFAULTS = {
@@ -57,7 +57,7 @@ def create_database():
 
     if backend in ("auto", "mysql"):
         try:
-            from mysql_database import MySQLGymDatabase
+            from db.mysql_backend import MySQLGymDatabase
             return MySQLGymDatabase(**cfg), None
         except Exception as e:  # ImportError, connection errors, ...
             if backend == "mysql":
@@ -67,8 +67,8 @@ def create_database():
                 f"Running on the local JSON file instead."
             )
             print(f"[IronPulse] {warning}")
-            from database import GymDatabase
+            from db.json_backend import GymDatabase
             return GymDatabase(), warning
 
-    from database import GymDatabase
+    from db.json_backend import GymDatabase
     return GymDatabase(), None

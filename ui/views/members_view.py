@@ -14,6 +14,8 @@ from ui.dialogs import (
     export_with_message,
 )
 
+import re
+
 STATUS_FILTERS = ["All statuses", "Active", "Expiring Soon", "Expired", "No Subscription"]
 TRAINER_FILTERS = ["All trainers", "With trainer", "Unassigned"]
 
@@ -41,9 +43,11 @@ class MembersView(ctk.CTkFrame):
         toolbar.pack(fill="x", padx=28, pady=(0, 14))
         inner = ctk.CTkFrame(toolbar, fg_color="transparent")
         inner.pack(fill="x", padx=14, pady=12)
-        self.ent_search = entry(inner, placeholder_text="Search by name, phone or email")
-        self.ent_search.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        self.ent_search.bind("<KeyRelease>", lambda e: self.apply_filters())
+        self.ent_search = entry(inner, placeholder_text="Search members by ID, name, phone, email, trainer or plan  (Ctrl+F)")
+        self.ent_search.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.ent_search.bind("<KeyRelease>", self._on_search_key)
+        self.btn_clear = button(inner, "✕", self.clear_search, variant="secondary", width=38, height=38)
+        self.btn_clear.pack(side="left", padx=(0, 12))
         self.cmb_status = combo(inner, values=STATUS_FILTERS, width=160, state="readonly",
                                 command=lambda c: self.apply_filters())
         self.cmb_status.pack(side="left", padx=(0, 10))
@@ -85,16 +89,60 @@ class MembersView(ctk.CTkFrame):
         self.members_cache = self.db.get_all_members_detailed()
         self.apply_filters()
 
+    # -------------------------------------------------------------
+    # Search
+    # -------------------------------------------------------------
+    def focus_search(self):
+        self.ent_search.focus_set()
+        self.ent_search.select_range(0, "end")
+
+    def clear_search(self):
+        self.ent_search.delete(0, "end")
+        self.cmb_status.set(STATUS_FILTERS[0])
+        self.cmb_trainer_filter.set(TRAINER_FILTERS[0])
+        self.apply_filters()
+        self.ent_search.focus_set()
+
+    def _on_search_key(self, event):
+        if event.keysym == "Escape":
+            self.clear_search()
+        elif event.keysym in ("Return", "KP_Enter"):
+            # Enter opens the profile when exactly one member matches
+            rows = self.tree.get_children()
+            if len(rows) == 1:
+                self.tree.selection_set(rows[0])
+                self.view_profile()
+        else:
+            self.apply_filters()
+
+    @staticmethod
+    def _matches(member, terms):
+        """Every search word must appear in the member's ID, name, email, trainer, plan or phone.
+        Phone numbers are also compared digits-only, so '01712345' finds '+880 1712-345...'."""
+        haystack = " ".join(str(member.get(k) or "") for k in
+                            ("member_id", "full_name", "email", "trainer_name", "package_name", "phone")).lower()
+        phone_digits = re.sub(r"\D", "", member.get("phone") or "")
+        for term in terms:
+            if term.startswith("#"):
+                term = term[1:]
+            digits = re.sub(r"\D", "", term)
+            if term in haystack:
+                continue
+            if digits and len(digits) >= 3 and digits == term.replace("-", "").replace("+", "") \
+                    and (digits in phone_digits or digits.lstrip("0") in phone_digits):
+                continue
+            return False
+        return True
+
     def apply_filters(self):
-        query = self.ent_search.get().strip().lower()
+        terms = self.ent_search.get().strip().lower().split()
         status_filter = self.cmb_status.get()
         trainer_filter = self.cmb_trainer_filter.get()
 
         clear_tree(self.tree)
         shown = 0
         for m in self.members_cache:
-            if query and not (query in m["full_name"].lower() or query in m["phone"].lower()
-                              or query in m["email"].lower()):
+            if terms and not self._matches(m, terms):
                 continue
             if status_filter != STATUS_FILTERS[0] and m.get("status") != status_filter:
                 continue
@@ -123,9 +171,14 @@ class MembersView(ctk.CTkFrame):
                 text_color=COLORS["text"])
         else:
             total = len(self.members_cache)
-            self.lbl_selected_info.configure(
-                text=f"Showing {getattr(self, 'shown_count', total)} of {total} members · double-click a row to open the profile",
-                text_color=COLORS["text_muted"])
+            shown = getattr(self, "shown_count", total)
+            query = self.ent_search.get().strip()
+            if total and not shown:
+                text = (f"No members match '{query[:30]}' · Esc or ✕ clears the search"
+                        if query else "No members match the selected filters")
+            else:
+                text = f"Showing {shown} of {total} members · double-click a row to open the profile"
+            self.lbl_selected_info.configure(text=text, text_color=COLORS["text_muted"])
         set_enabled(self.btn_profile, bool(mem))
         for btn, perm in ((self.btn_edit, "member.edit"), (self.btn_renew, "billing.record"),
                           (self.btn_delete, "member.delete")):
@@ -181,7 +234,11 @@ class MembersView(ctk.CTkFrame):
             is_danger=True
         )
         if confirm.result:
-            deleted_subs = self.db.delete_member(m_id)
+            try:
+                deleted_subs = self.db.delete_member(m_id)
+            except ValueError as ex:
+                MessageDialog(self.winfo_toplevel(), title="Not allowed", message=str(ex), is_error=True)
+                return
             MessageDialog(self.winfo_toplevel(), title="Member deleted",
                           message=f"'{mem['full_name']}' was deleted along with {deleted_subs} payment record(s).")
             self.app.notify_data_changed()

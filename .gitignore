@@ -3,4 +3,4 @@ __pycache__/
 .venv/
 db_config.json
 exports/*.csv
-CODEBASE_GUIDE.md
+docs/CODEBASE_GUIDE.md

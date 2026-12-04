@@ -1,6 +1,5 @@
 """
-CSV export. Files go to the project's exports/ folder (mounted into the Docker
-container), or to GYM_EXPORT_DIR if set. UTF-8 with BOM so Excel opens them cleanly.
+CSV export. Files go to the project's exports/ folder, or to GYM_EXPORT_DIR if set. UTF-8 with BOM so Excel opens them cleanly.
 """
 
 import csv

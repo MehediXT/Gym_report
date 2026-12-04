@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     start_date      DATE          NOT NULL,
     end_date        DATE          NOT NULL,       -- DATE_ADD(start_date, INTERVAL duration_days DAY)
     amount_paid     DECIMAL(10,2) NOT NULL,
-    payment_method  ENUM('Cash', 'Credit Card', 'Debit Card', 'Bank Transfer', 'UPI / Digital') NOT NULL,
+    payment_method  ENUM('Cash', 'bKash', 'Nagad', 'Rocket', 'Card', 'Bank Transfer') NOT NULL,
     CONSTRAINT chk_subscriptions_amount CHECK (amount_paid >= 0),
     CONSTRAINT chk_subscriptions_dates CHECK (end_date > start_date),
     INDEX idx_subscriptions_end_date (end_date),

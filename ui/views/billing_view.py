@@ -9,7 +9,7 @@ from ui.theme import (
     style_tree_tags, insert_row, clear_tree, status_text, setup_treeview_style,
 )
 from ui.dialogs import SubscriptionModalDialog, ConfirmDialog, MessageDialog, export_with_message
-from common import PAYMENT_METHODS
+from core.common import format_taka, PAYMENT_METHODS
 
 STATUS_FILTERS = ["All statuses", "Active", "Expiring Soon", "Expired"]
 
@@ -88,6 +88,10 @@ class BillingView(ctk.CTkFrame):
         self.subs_cache = self.db.get_all_subscriptions_detailed()
         self.apply_filters()
 
+    def focus_search(self):
+        self.ent_search.focus_set()
+        self.ent_search.select_range(0, "end")
+
     def apply_filters(self):
         query = self.ent_search.get().strip().lower()
         method_filter = self.cmb_method.get()
@@ -106,17 +110,17 @@ class BillingView(ctk.CTkFrame):
             insert_row(self.tree, s["sub_id"], (
                 s["sub_id"], s["member_name"], s["member_phone"], s["package_name"],
                 s.get("payment_date", s["start_date"]), s["start_date"], s["end_date"],
-                f"${s['amount_paid']:,.2f}", s["payment_method"], status_text(s["status"], s.get("days_left")),
+                format_taka(s['amount_paid']), s["payment_method"], status_text(s["status"], s.get("days_left")),
             ), shown, s["status"])
             shown += 1
             total += s["amount_paid"]
 
         all_total = sum(s["amount_paid"] for s in self.subs_cache)
         self.kpi["count"][0].configure(text=str(len(self.subs_cache)))
-        self.kpi["count"][1].configure(text=f"${all_total:,.2f} collected all-time")
-        self.kpi["filtered"][0].configure(text=f"${total:,.2f}")
+        self.kpi["count"][1].configure(text=f"{format_taka(all_total)} collected all-time")
+        self.kpi["filtered"][0].configure(text=format_taka(total))
         self.kpi["filtered"][1].configure(text=f"{shown} transaction(s) shown")
-        self.kpi["average"][0].configure(text=f"${(total / shown) if shown else 0:,.2f}")
+        self.kpi["average"][0].configure(text=format_taka((total / shown) if shown else 0))
         self.kpi["average"][1].configure(text="for the current filter")
         self.shown_count = shown
         self.on_select(None)
@@ -129,7 +133,7 @@ class BillingView(ctk.CTkFrame):
             sub = next((s for s in self.subs_cache if s["sub_id"] == sid), None)
         if sub:
             self.lbl_selected.configure(
-                text=f"Txn #{sub['sub_id']}  ·  {sub['member_name']}  ·  {sub['package_name']}  ·  ${sub['amount_paid']:,.2f}",
+                text=f"Txn #{sub['sub_id']}  ·  {sub['member_name']}  ·  {sub['package_name']}  ·  {format_taka(sub['amount_paid'])}",
                 text_color=COLORS["text"])
         else:
             self.lbl_selected.configure(text="Select a transaction to renew the member or void the entry.",
@@ -162,12 +166,16 @@ class BillingView(ctk.CTkFrame):
             self.winfo_toplevel(),
             title="Void transaction?",
             message=(f"Transaction #{sub['sub_id']} for {sub['member_name']} "
-                     f"(${sub['amount_paid']:,.2f}) will be permanently removed from the ledger."),
+                     f"({format_taka(sub['amount_paid'])}) will be permanently removed from the ledger."),
             confirm_text="Void entry",
             is_danger=True
         )
         if confirm.result:
-            self.db.delete_subscription(sub["sub_id"])
+            try:
+                self.db.delete_subscription(sub["sub_id"])
+            except ValueError as ex:
+                MessageDialog(self.winfo_toplevel(), title="Not allowed", message=str(ex), is_error=True)
+                return
             MessageDialog(self.winfo_toplevel(), title="Transaction voided",
                           message=f"Transaction #{sub['sub_id']} has been removed.")
             self.app.notify_data_changed()

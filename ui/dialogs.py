@@ -6,10 +6,13 @@ All share BaseModal's layout: header, form body, footer action bar.
 import customtkinter as ctk
 from datetime import date, datetime
 from ui.theme import (
+    fit_geometry,
     COLORS, STATUS_COLORS, F, button, entry, combo, field_label, card, table,
     insert_row, style_tree_tags, status_text, setup_treeview_style,
 )
-from common import PAYMENT_METHODS, GENDERS
+from core.common import (
+    format_taka, parse_taka, PAYMENT_METHODS, GENDERS, ROLES, ROLE_DESCRIPTIONS, MIN_PASSWORD_LENGTH,
+)
 
 SPECIALIZATIONS = [
     "Strength & Bodybuilding",
@@ -32,9 +35,9 @@ class BaseModal(ctk.CTkToplevel):
         self.result = None
 
         self.transient(parent)
-        pos_x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-        pos_y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-        self.geometry(f"{width}x{height}+{max(0, pos_x)}+{max(0, pos_y)}")
+        # Fits on small / scaled screens (e.g. 1366x768 at 125%) and centres on the main window
+        width, height, geometry = fit_geometry(self, width, height, parent=parent.winfo_toplevel())
+        self.geometry(geometry)
 
         # Header
         header = ctk.CTkFrame(self, fg_color="transparent")
@@ -155,10 +158,10 @@ class MemberModalDialog(BaseModal):
         self.lbl_error = self.error_label()
 
         self.section("Personal details")
-        self.ent_name = self.field(self.body, "Full name *", lambda p: entry(p, placeholder_text="e.g. Alexander Clark"))
+        self.ent_name = self.field(self.body, "Full name *", lambda p: entry(p, placeholder_text="e.g. Abdur Rahim"))
         r = self.row()
-        self.ent_phone = self.grid_field(r, 0, "Phone *", lambda p: entry(p, placeholder_text="+880 1712-345678"))
-        self.ent_email = self.grid_field(r, 1, "Email *", lambda p: entry(p, placeholder_text="name@example.com"))
+        self.ent_phone = self.grid_field(r, 0, "Phone *", lambda p: entry(p, placeholder_text="e.g. 01877012819"))
+        self.ent_email = self.grid_field(r, 1, "Email *", lambda p: entry(p, placeholder_text="e.g. rahim@gmail.com"))
         r = self.row()
         self.cmb_gender = self.grid_field(r, 0, "Gender", lambda p: combo(p, values=GENDERS, state="readonly"))
         self.ent_join_date = self.grid_field(r, 1, "Join date (YYYY-MM-DD) *", lambda p: entry(p))
@@ -170,8 +173,8 @@ class MemberModalDialog(BaseModal):
 
         self.section("Emergency contact (optional)")
         r = self.row()
-        self.ent_ec_name = self.grid_field(r, 0, "Contact name", lambda p: entry(p, placeholder_text="e.g. Jane Clark"))
-        self.ent_ec_phone = self.grid_field(r, 1, "Contact phone", lambda p: entry(p, placeholder_text="+880 1812-345678"))
+        self.ent_ec_name = self.grid_field(r, 0, "Contact name", lambda p: entry(p, placeholder_text="e.g. Karim Uddin (father)"))
+        self.ent_ec_phone = self.grid_field(r, 1, "Contact phone", lambda p: entry(p, placeholder_text="e.g. 01712345678"))
 
         if editing:
             self.ent_name.insert(0, member_data.get("full_name", ""))
@@ -240,23 +243,23 @@ class TrainerModalDialog(BaseModal):
         self.trainer_data = trainer_data
 
         self.lbl_error = self.error_label()
-        self.ent_name = self.field(self.body, "Full name *", lambda p: entry(p, placeholder_text="e.g. Jordan Reed"))
+        self.ent_name = self.field(self.body, "Full name *", lambda p: entry(p, placeholder_text="e.g. Shakil Ahmed"))
         r = self.row()
-        self.ent_phone = self.grid_field(r, 0, "Phone *", lambda p: entry(p, placeholder_text="+880 1912-345678"))
+        self.ent_phone = self.grid_field(r, 0, "Phone *", lambda p: entry(p, placeholder_text="e.g. 01912345678"))
         self.cmb_spec = self.grid_field(r, 1, "Specialization *", lambda p: combo(p, values=SPECIALIZATIONS))
         r = self.row()
-        self.ent_salary = self.grid_field(r, 0, "Monthly salary ($) *", lambda p: entry(p, placeholder_text="4500.00"))
+        self.ent_salary = self.grid_field(r, 0, "Monthly salary (৳) *", lambda p: entry(p, placeholder_text="30000.00"))
         self.ent_hire = self.grid_field(r, 1, "Hire date (YYYY-MM-DD) *", lambda p: entry(p))
 
         if editing:
             self.ent_name.insert(0, trainer_data.get("full_name", ""))
             self.ent_phone.insert(0, trainer_data.get("phone", ""))
             self.cmb_spec.set(trainer_data.get("specialization", SPECIALIZATIONS[0]))
-            self.ent_salary.insert(0, f"{float(trainer_data.get('monthly_salary', 0)):.2f}")
+            self.ent_salary.insert(0, format_taka(trainer_data.get('monthly_salary', 0), symbol=False))
             self.ent_hire.insert(0, trainer_data.get("hire_date", date.today().strftime("%Y-%m-%d")))
         else:
             self.cmb_spec.set(SPECIALIZATIONS[0])
-            self.ent_salary.insert(0, "4200.00")
+            self.ent_salary.insert(0, "30000.00")
             self.ent_hire.insert(0, date.today().strftime("%Y-%m-%d"))
 
         self.footer_buttons("Save trainer", self.save)
@@ -273,7 +276,7 @@ class TrainerModalDialog(BaseModal):
             self.lbl_error.configure(text="Please fill in all fields.")
             return
         try:
-            salary = float(salary_str)
+            salary = parse_taka(salary_str)
         except ValueError:
             self.lbl_error.configure(text="Invalid salary amount.")
             return
@@ -315,7 +318,7 @@ class PackageModalDialog(BaseModal):
         self.ent_name = self.field(self.body, "Plan name *", lambda p: entry(p, placeholder_text="e.g. Annual Platinum"))
         r = self.row()
         self.ent_dur = self.grid_field(r, 0, "Duration (days) *", lambda p: entry(p, placeholder_text="30, 90, 365"))
-        self.ent_fee = self.grid_field(r, 1, "Fee ($) *", lambda p: entry(p, placeholder_text="99.99"))
+        self.ent_fee = self.grid_field(r, 1, "Fee (৳) *", lambda p: entry(p, placeholder_text="2500.00"))
 
         box = ctk.CTkFrame(self.body, fg_color="transparent")
         box.pack(fill="x", padx=6, pady=(10, 0))
@@ -328,11 +331,11 @@ class PackageModalDialog(BaseModal):
         if editing:
             self.ent_name.insert(0, package_data.get("package_name", ""))
             self.ent_dur.insert(0, str(package_data.get("duration_days", 30)))
-            self.ent_fee.insert(0, f"{float(package_data.get('fee', 0)):.2f}")
+            self.ent_fee.insert(0, format_taka(package_data.get('fee', 0), symbol=False))
             self.txt_desc.insert("1.0", package_data.get("description", ""))
         else:
             self.ent_dur.insert(0, "30")
-            self.ent_fee.insert(0, "49.99")
+            self.ent_fee.insert(0, "2500.00")
 
         self.footer_buttons("Save plan", self.save)
         self.wait_window(self)
@@ -355,7 +358,7 @@ class PackageModalDialog(BaseModal):
             self.lbl_error.configure(text="Duration must be at least 1 day.")
             return
         try:
-            fee = float(fee_str)
+            fee = parse_taka(fee_str)
         except ValueError:
             self.lbl_error.configure(text="Invalid fee amount.")
             return
@@ -390,12 +393,15 @@ class SubscriptionModalDialog(BaseModal):
         self.packages = self.db.get_all_packages()
         self.member_map = {f"{m['full_name']} · {m['phone']} · #{m['member_id']}": m["member_id"] for m in self.members}
         self.member_options = list(self.member_map)
-        self.pkg_map = {f"{p['package_name']} · {p['duration_days']} days · ${p['fee']:.2f}": p for p in self.packages}
+        self.pkg_map = {f"{p['package_name']} · {p['duration_days']} days · {format_taka(p['fee'])}": p for p in self.packages}
         self.pkg_options = list(self.pkg_map)
 
         self.lbl_error = self.error_label()
+        self.ent_member_search = self.field(self.body, "Find member", lambda p: entry(
+            p, placeholder_text="Type a name, phone or member ID to narrow the list"))
+        self.ent_member_search.bind("<KeyRelease>", self.filter_members)
         self.cmb_member = self.field(self.body, "Member *", lambda p: combo(
-            p, values=self.member_options, command=self.on_member_selected, state="readonly"))
+            p, values=self.member_options, command=self.on_member_selected, state="readonly"), pady=(8, 0))
         self.cmb_package = self.field(self.body, "Plan *", lambda p: combo(
             p, values=self.pkg_options, command=self.on_package_selected, state="readonly"))
 
@@ -408,9 +414,9 @@ class SubscriptionModalDialog(BaseModal):
             text_color=COLORS["primary"], font=F(13, "bold")))
 
         r = self.row()
-        self.ent_amt = self.grid_field(r, 0, "Amount paid ($) *", lambda p: entry(p))
+        self.ent_amt = self.grid_field(r, 0, "Amount paid (৳) *", lambda p: entry(p))
         self.cmb_meth = self.grid_field(r, 1, "Payment method *", lambda p: combo(p, values=PAYMENT_METHODS, state="readonly"))
-        self.cmb_meth.set("Credit Card")
+        self.cmb_meth.set("Cash")
 
         if preselected_member_id:
             for opt, m_id in self.member_map.items():
@@ -429,6 +435,21 @@ class SubscriptionModalDialog(BaseModal):
         self.footer_buttons("Record payment", self.save, variant="success")
         self.wait_window(self)
 
+    def filter_members(self, event=None):
+        """Narrow the member dropdown to the options matching every word typed."""
+        terms = self.ent_member_search.get().lower().split()
+        matches = [opt for opt in self.member_options
+                   if all(t in opt.lower() or t in opt.lower().replace("-", "").replace(" ", "") for t in terms)]
+        self.cmb_member.configure(values=matches or ["No matching member"])
+        current = self.cmb_member.get()
+        if matches and current not in matches:
+            self.cmb_member.set(matches[0])
+            self.on_member_selected(matches[0])
+        elif not matches:
+            self.cmb_member.set("No matching member")
+        if event is not None and event.keysym == "Return" and matches:
+            self.cmb_package.focus_set()
+
     def on_member_selected(self, choice):
         m_id = self.member_map.get(choice)
         if m_id:
@@ -440,7 +461,7 @@ class SubscriptionModalDialog(BaseModal):
         pkg = self.pkg_map.get(choice)
         if pkg:
             self.ent_amt.delete(0, "end")
-            self.ent_amt.insert(0, f"{pkg['fee']:.2f}")
+            self.ent_amt.insert(0, format_taka(pkg['fee'], symbol=False))
             self.update_end_date_preview()
 
     def update_end_date_preview(self):
@@ -466,7 +487,7 @@ class SubscriptionModalDialog(BaseModal):
             self.lbl_error.configure(text="Please fill in all fields.")
             return
         try:
-            amt = float(amt_str)
+            amt = parse_taka(amt_str)
         except ValueError:
             self.lbl_error.configure(text="Invalid amount.")
             return
@@ -533,7 +554,7 @@ class MemberProfileDialog(BaseModal):
             ("Status", status_text(status, m.get("days_left")).lstrip("●○ "), m["package_name"],
              COLORS[STATUS_COLORS.get(status, "text_muted")]),
             ("Plan ends", ends, ends_caption, COLORS["text"]),
-            ("Total spent", f"${stats['total_spent']:,.2f}", f"{stats['payments']} payment(s)", COLORS["text"]),
+            ("Total spent", format_taka(stats['total_spent']), f"{stats['payments']} payment(s)", COLORS["text"]),
             ("Days purchased", str(stats["days_purchased"]),
              f"since {stats['first_payment']}" if stats["first_payment"] else "—", COLORS["text"]),
         ]):
@@ -588,7 +609,7 @@ class MemberProfileDialog(BaseModal):
         for i, p in enumerate(self.profile["payments"]):
             insert_row(self.tree, p["sub_id"], (
                 p["sub_id"], p["package_name"], p.get("payment_date", p["start_date"]), p["start_date"],
-                p["end_date"], f"${p['amount_paid']:,.2f}", p["payment_method"],
+                p["end_date"], format_taka(p['amount_paid']), p["payment_method"],
                 status_text(p["status"], p.get("days_left")),
             ), i, p["status"])
         if not self.profile["payments"]:
@@ -607,4 +628,141 @@ class MemberProfileDialog(BaseModal):
 
     def _finish(self, action):
         self.result = action
+        self.destroy()
+
+
+class ChangePasswordDialog(BaseModal):
+    """Any signed-in user can change their own password."""
+
+    def __init__(self, parent, db, username):
+        super().__init__(parent, title="Change password",
+                         subtitle=f"Signed in as '{username}'. Use at least {MIN_PASSWORD_LENGTH} characters.",
+                         width=480, height=470, scroll=False)
+        self.db = db
+        self.username = username
+        self.lbl_error = self.error_label()
+        self.ent_old = self.field(self.body, "Current password", lambda p: entry(p, show="•"))
+        self.ent_new = self.field(self.body, "New password", lambda p: entry(p, show="•"))
+        self.ent_confirm = self.field(self.body, "Repeat new password", lambda p: entry(p, show="•"))
+        self.ent_confirm.bind("<Return>", lambda e: self.save())
+        self.footer_buttons("Change password", self.save)
+        self.after(100, lambda: self.ent_old.winfo_exists() and self.ent_old.focus_set())
+        self.wait_window(self)
+
+    def save(self):
+        old, new, again = self.ent_old.get(), self.ent_new.get(), self.ent_confirm.get()
+        if not old or not new:
+            self.lbl_error.configure(text="Please fill in all fields.")
+            return
+        if new != again:
+            self.lbl_error.configure(text="The new passwords do not match.")
+            return
+        if new == old:
+            self.lbl_error.configure(text="The new password must be different from the current one.")
+            return
+        try:
+            self.db.change_own_password(self.username, old, new)
+        except ValueError as ex:
+            self.lbl_error.configure(text=str(ex))
+            return
+        self.result = True
+        self.destroy()
+        MessageDialog(self.master, title="Password changed", message="Your password has been updated.")
+
+
+class UserModalDialog(BaseModal):
+    """Create a staff account or edit an existing one's name and role (Admin only)."""
+
+    def __init__(self, parent, db, user_data=None, current_username=None):
+        editing = bool(user_data)
+        super().__init__(
+            parent,
+            title=f"Edit account '{user_data['username']}'" if editing else "New staff account",
+            subtitle="The role decides what this person can see and change." if not editing
+            else "Username cannot be changed. Use 'Reset password' to set a new password.",
+            width=540, height=600 if not editing else 480,
+        )
+        self.db = db
+        self.user_data = user_data
+        self.lbl_error = self.error_label()
+
+        self.ent_username = self.field(self.body, "Username *", lambda p: entry(p, placeholder_text="e.g. rahim.desk"))
+        self.ent_name = self.field(self.body, "Full name *", lambda p: entry(p, placeholder_text="e.g. Rahim Uddin"))
+        self.cmb_role = self.field(self.body, "Role *", lambda p: combo(
+            p, values=ROLES, state="readonly", command=self.on_role_changed))
+        self.lbl_role_info = ctk.CTkLabel(self.body, text="", font=F(12), text_color=COLORS["text_muted"],
+                                          wraplength=460, justify="left", anchor="w")
+        self.lbl_role_info.pack(anchor="w", fill="x", padx=6, pady=(6, 0))
+
+        if editing:
+            self.ent_username.insert(0, user_data["username"])
+            self.ent_username.configure(state="disabled")
+            self.ent_name.insert(0, user_data.get("full_name", ""))
+            self.cmb_role.set(user_data["role"])
+            if user_data["username"] == current_username:
+                self.cmb_role.configure(state="disabled")
+                self.lbl_role_info.configure(text="You cannot change your own role.")
+        else:
+            self.cmb_role.set("Staff")
+            r = self.row()
+            self.ent_pass = self.grid_field(r, 0, "Password *", lambda p: entry(p, show="•"))
+            self.ent_pass2 = self.grid_field(r, 1, "Repeat password *", lambda p: entry(p, show="•"))
+        if not (editing and user_data["username"] == current_username):
+            self.on_role_changed(self.cmb_role.get())
+
+        self.footer_buttons("Save changes" if editing else "Create account", self.save)
+        self.wait_window(self)
+
+    def on_role_changed(self, role):
+        self.lbl_role_info.configure(text=ROLE_DESCRIPTIONS.get(role, ""))
+
+    def save(self):
+        name = self.ent_name.get().strip()
+        role = self.cmb_role.get().strip()
+        try:
+            if self.user_data:
+                self.result = self.db.update_user(self.user_data["user_id"], name, role)
+            else:
+                username = self.ent_username.get().strip()
+                pwd, pwd2 = self.ent_pass.get(), self.ent_pass2.get()
+                if not username or not name or not pwd:
+                    self.lbl_error.configure(text="Please fill in all required fields (*).")
+                    return
+                if pwd != pwd2:
+                    self.lbl_error.configure(text="The passwords do not match.")
+                    return
+                self.result = self.db.add_user(username, name, role, pwd)
+            self.destroy()
+        except ValueError as ex:
+            self.lbl_error.configure(text=str(ex))
+
+
+class ResetPasswordDialog(BaseModal):
+    """Admin sets a new password for another account."""
+
+    def __init__(self, parent, db, user_data):
+        super().__init__(parent, title="Reset password",
+                         subtitle=f"Set a new password for '{user_data['username']}' ({user_data['role']}).",
+                         width=480, height=400, scroll=False)
+        self.db = db
+        self.user_data = user_data
+        self.lbl_error = self.error_label()
+        self.ent_new = self.field(self.body, "New password", lambda p: entry(p, show="•"))
+        self.ent_confirm = self.field(self.body, "Repeat new password", lambda p: entry(p, show="•"))
+        self.ent_confirm.bind("<Return>", lambda e: self.save())
+        self.footer_buttons("Reset password", self.save, variant="warning")
+        self.after(100, lambda: self.ent_new.winfo_exists() and self.ent_new.focus_set())
+        self.wait_window(self)
+
+    def save(self):
+        new, again = self.ent_new.get(), self.ent_confirm.get()
+        if new != again:
+            self.lbl_error.configure(text="The passwords do not match.")
+            return
+        try:
+            self.db.reset_user_password(self.user_data["user_id"], new)
+        except ValueError as ex:
+            self.lbl_error.configure(text=str(ex))
+            return
+        self.result = True
         self.destroy()

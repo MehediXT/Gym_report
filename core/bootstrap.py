@@ -45,7 +45,7 @@ def setup_environment():
         os.environ['TCL_LIBRARY'] = tcl_lib
         
     # Also ensure current directory is in sys.path
-    curr_dir = os.path.dirname(os.path.abspath(__file__))
+    curr_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project folder
     if curr_dir not in sys.path:
         sys.path.insert(0, curr_dir)
 

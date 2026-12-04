@@ -19,10 +19,14 @@ ACTION_LABELS = {
     "PRICE_CHANGED": "Price changed",
     "TRAINER_DELETED": "Trainer removed",
     "DEMO_RESET": "Demo data reset",
+    "USER_ADDED": "Account created",
+    "USER_UPDATED": "Account changed",
+    "USER_DELETED": "Account deleted",
+    "PASSWORD_CHANGED": "Password changed",
 }
 # Rows that removed something get the red tint, recorded payments the amber one
 ACTION_TINT = {"PAYMENT_VOIDED": "Expired", "MEMBER_DELETED": "Expired", "TRAINER_DELETED": "Expired",
-               "PRICE_CHANGED": "Expiring Soon"}
+               "USER_DELETED": "Expired", "PRICE_CHANGED": "Expiring Soon", "USER_UPDATED": "Expiring Soon"}
 
 
 class ActivityView(ctk.CTkFrame):
@@ -92,6 +96,10 @@ class ActivityView(ctk.CTkFrame):
         self.kpi["removals"][0].configure(text=str(removals))
         self.kpi["removals"][1].configure(text="members, trainers, payments")
         self.apply_filters()
+
+    def focus_search(self):
+        self.ent_search.focus_set()
+        self.ent_search.select_range(0, "end")
 
     def apply_filters(self):
         query = self.ent_search.get().strip().lower()

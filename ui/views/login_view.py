@@ -12,9 +12,6 @@ FEATURES = [
     ("Live analytics", "Revenue by month and method, trainer workload at a glance."),
 ]
 
-DEMO_ACCOUNTS = [("Admin", "admin", "admin123"), ("Manager", "manager", "manager123"), ("Staff", "staff", "staff123")]
-
-
 class LoginView(ctk.CTkFrame):
     def __init__(self, parent, db, on_login_success):
         super().__init__(parent, fg_color=COLORS["bg"], corner_radius=0)
@@ -76,7 +73,7 @@ class LoginView(ctk.CTkFrame):
                      text_color=COLORS["text_muted"]).pack(anchor="w", pady=(4, 28))
 
         field_label(form, "Username").pack(anchor="w", pady=(0, 6))
-        self.ent_user = entry(form, placeholder_text="e.g. admin", width=380, height=44)
+        self.ent_user = entry(form, placeholder_text="Your username", width=380, height=44)
         self.ent_user.pack(fill="x", pady=(0, 16))
         self.ent_user.bind("<Return>", lambda e: self.ent_pass.focus_set())
 
@@ -96,33 +93,28 @@ class LoginView(ctk.CTkFrame):
         self.lbl_error = ctk.CTkLabel(form, text="", text_color=COLORS["danger"], font=F(12, "bold"), anchor="w")
         self.lbl_error.pack(anchor="w", fill="x")
 
-        button(form, "Sign in", self.perform_login, height=44, font=F(14, "bold")).pack(fill="x", pady=(6, 28))
+        button(form, "Sign in", self.perform_login, height=44, font=F(14, "bold")).pack(fill="x", pady=(6, 18))
 
-        divider = ctk.CTkFrame(form, fg_color="transparent")
-        divider.pack(fill="x", pady=(0, 14))
-        ctk.CTkFrame(divider, height=1, fg_color=COLORS["border"]).pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(divider, text="  Demo accounts  ", font=F(11), text_color=COLORS["text_subtle"]).pack(side="left")
-        ctk.CTkFrame(divider, height=1, fg_color=COLORS["border"]).pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(form, text="Each team member signs in with their own account.\nForgot your password? Ask an Admin to reset it.",
+                     font=F(11), text_color=COLORS["text_subtle"], justify="left").pack(anchor="w")
 
-        demo = ctk.CTkFrame(form, fg_color="transparent")
-        demo.pack(fill="x")
-        for i, (label, user, pwd) in enumerate(DEMO_ACCOUNTS):
-            demo.grid_columnconfigure(i, weight=1, uniform="demo")
-            button(demo, label, lambda u=user, p=pwd: self.fill_demo(u, p), variant="secondary",
-                   height=36, font=F(12, "bold")).grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 4, 0))
+        self._focus_job = self.after(100, self._focus_username)
 
-        self.after(100, self.ent_user.focus_set)
+    def _focus_username(self):
+        self._focus_job = None
+        if self.ent_user.winfo_exists():
+            self.ent_user.focus_set()
+
+    def destroy(self):
+        # Cancel the pending focus call so it never runs on a destroyed entry
+        if getattr(self, "_focus_job", None):
+            self.after_cancel(self._focus_job)
+            self._focus_job = None
+        super().destroy()
 
     # -------------------------------------------------------------
     def toggle_show_pass(self):
         self.ent_pass.configure(show="" if self.show_pass_var.get() else "•")
-
-    def fill_demo(self, user, pwd):
-        self.ent_user.delete(0, "end")
-        self.ent_user.insert(0, user)
-        self.ent_pass.delete(0, "end")
-        self.ent_pass.insert(0, pwd)
-        self.perform_login()
 
     def perform_login(self):
         user = self.ent_user.get().strip()

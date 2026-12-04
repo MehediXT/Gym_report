@@ -21,7 +21,7 @@ INSERT INTO audit_log (app_user, action, table_name, record_id, details)
 VALUES (
     COALESCE(@app_user, 'system'), 'PAYMENT_RECORDED', 'subscriptions', NEW.sub_id,
     CONCAT(COALESCE((SELECT full_name FROM members WHERE member_id = NEW.member_id), CONCAT('Member #', NEW.member_id)),
-           ' paid $', NEW.amount_paid, ' (', NEW.payment_method, ') for ',
+           ' paid ৳', FORMAT(NEW.amount_paid, 2), ' (', NEW.payment_method, ') for ',
            COALESCE((SELECT package_name FROM packages WHERE package_id = NEW.package_id), CONCAT('plan #', NEW.package_id)),
            ', valid ', NEW.start_date, ' to ', NEW.end_date)
 );
@@ -34,7 +34,7 @@ FOR EACH ROW
 INSERT INTO audit_log (app_user, action, table_name, record_id, details)
 VALUES (
     COALESCE(@app_user, 'system'), 'PAYMENT_VOIDED', 'subscriptions', OLD.sub_id,
-    CONCAT('Voided $', OLD.amount_paid, ' payment of ',
+    CONCAT('Voided ৳', FORMAT(OLD.amount_paid, 2), ' payment of ',
            COALESCE((SELECT full_name FROM members WHERE member_id = OLD.member_id), CONCAT('member #', OLD.member_id)),
            ' (', OLD.start_date, ' to ', OLD.end_date, ')')
 );
@@ -75,7 +75,7 @@ AFTER UPDATE ON packages
 FOR EACH ROW
 INSERT INTO audit_log (app_user, action, table_name, record_id, details)
 SELECT COALESCE(@app_user, 'system'), 'PRICE_CHANGED', 'packages', NEW.package_id,
-       CONCAT(NEW.package_name, ' fee $', OLD.fee, ' -> $', NEW.fee)
+       CONCAT(NEW.package_name, ' fee ৳', FORMAT(OLD.fee, 2), ' -> ৳', FORMAT(NEW.fee, 2))
 FROM DUAL
 WHERE OLD.fee <> NEW.fee;
 

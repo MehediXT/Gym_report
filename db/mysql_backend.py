@@ -1,7 +1,7 @@
 """
 MySQL / MariaDB data access layer.
 
-Implements the same public interface as the JSON fallback in database.py,
+Implements the same public interface as the JSON fallback in db/json_backend.py,
 but every operation is a real, parameterized SQL statement (%s placeholders)
 executed through mysql-connector-python:
 
@@ -19,13 +19,15 @@ from decimal import Decimal
 import mysql.connector
 from mysql.connector import Error as MySQLError
 
-from common import (
+from core.common import (
     validate_member_fields, validate_trainer_fields, validate_package_fields,
     validate_payment, validate_date, compute_subscription_status,
     calculate_end_date, last_n_months,
+    check_permission, validate_user_fields, validate_password, ROLES,
+    PAYMENT_METHODS, LEGACY_PAYMENT_METHODS, OLD_DEMO_NAMES,
 )
 
-SQL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql")
+SQL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sql")
 
 # MySQL / MariaDB error numbers we translate into friendly messages
 ER_DUP_ENTRY = 1062
@@ -105,6 +107,7 @@ class MySQLGymDatabase:
         self.database = database
         self.backend_label = f"MySQL · {database}@{host}"
         self.app_user = None
+        self.app_role = None   # role of the signed-in user; None = internal/system call
         self.triggers_enabled = False
         self._ensure_schema()
 
@@ -168,6 +171,9 @@ class MySQLGymDatabase:
     def _ensure_schema(self):
         """Create tables/views/triggers if missing (idempotent) and seed an empty database."""
         self._run_script("schema.sql")
+        self._migrate_payment_methods()
+        for old, new in OLD_DEMO_NAMES.items():   # English names used by older versions
+            self._execute("UPDATE users SET full_name = %s WHERE full_name = %s", (new, old))
         try:
             self._run_script("triggers.sql")
             self.triggers_enabled = True
@@ -176,7 +182,29 @@ class MySQLGymDatabase:
         if not self._scalar("SELECT COUNT(*) FROM users"):
             self.reset_to_demo_data()
 
+    def _migrate_payment_methods(self):
+        """Databases created by older versions use Credit Card / Debit Card / UPI: switch them
+        to the Bangladeshi methods (CREATE TABLE IF NOT EXISTS never changes an existing ENUM)."""
+        col_type = self._scalar(
+            "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = 'subscriptions' AND COLUMN_NAME = 'payment_method'") or ""
+        if "bkash" in col_type.lower():
+            return
+        enum = lambda values: "ENUM(" + ", ".join(f"'{v}'" for v in values) + ") NOT NULL"
+        cur = self._cursor()
+        try:
+            # 1) allow old + new values, 2) convert rows, 3) drop the old values
+            cur.execute(f"ALTER TABLE subscriptions MODIFY payment_method "
+                        f"{enum(PAYMENT_METHODS + list(LEGACY_PAYMENT_METHODS))}")
+            for old, new in LEGACY_PAYMENT_METHODS.items():
+                cur.execute("UPDATE subscriptions SET payment_method = %s WHERE payment_method = %s", (new, old))
+            cur.execute(f"ALTER TABLE subscriptions MODIFY payment_method {enum(PAYMENT_METHODS)}")
+            self.conn.commit()
+        finally:
+            cur.close()
+
     def reset_to_demo_data(self):
+        self._require("data.reset")
         self._run_script("seed.sql")
         if self.app_user:
             self._execute(
@@ -184,9 +212,22 @@ class MySQLGymDatabase:
                 (self.app_user, "Demo data restored with the Reset button"),
             )
 
-    def set_session_user(self, username):
+    def set_session_user(self, username, role=None):
         """Remember the signed-in staff user; written to @app_user before every change."""
         self.app_user = username
+        self.app_role = role
+
+    def _require(self, permission):
+        """Server-side role check: the UI hides buttons, this stops the action itself."""
+        check_permission(self.app_role, permission)
+
+    def _log(self, action, table_name, record_id, details):
+        """Audit entries for tables without triggers (staff accounts)."""
+        self._execute(
+            "INSERT INTO audit_log (app_user, action, table_name, record_id, details) "
+            "VALUES (COALESCE(@app_user, 'system'), %s, %s, %s, %s)",
+            (action, table_name, record_id, details[:255]),
+        )
 
     # Static helpers shared with the JSON backend (used for live previews in dialogs)
     compute_subscription_status = staticmethod(compute_subscription_status)
@@ -201,6 +242,82 @@ class MySQLGymDatabase:
             "WHERE username = %s AND password_hash = SHA2(%s, 256)",
             (username.strip(), password),
         )
+
+    # -------------------------------------------------------------
+    # Staff accounts (Admin only, except changing your own password)
+    # -------------------------------------------------------------
+    def _get_user(self, user_id):
+        user = self._query_one("SELECT user_id, username, role, full_name FROM users WHERE user_id = %s", (user_id,))
+        if not user:
+            raise ValueError(f"User ID {user_id} not found.")
+        return user
+
+    def _admin_count(self):
+        return int(self._scalar("SELECT COUNT(*) FROM users WHERE role = 'Admin'") or 0)
+
+    def get_all_users(self):
+        self._require("user.manage")
+        return self._query(
+            "SELECT user_id, username, role, full_name FROM users "
+            "ORDER BY FIELD(role, 'Admin', 'Manager', 'Staff'), username"
+        )
+
+    def add_user(self, username, full_name, role, password):
+        self._require("user.manage")
+        v = validate_user_fields(username, full_name, role)
+        validate_password(password)
+        new_id, _ = self._execute(
+            "INSERT INTO users (username, password_hash, role, full_name) VALUES (%s, SHA2(%s, 256), %s, %s)",
+            (v["username"], password, v["role"], v["full_name"]),
+        )
+        self._log("USER_ADDED", "users", new_id, f"Created {v['role']} account '{v['username']}' ({v['full_name']})")
+        return self._get_user(new_id)
+
+    def update_user(self, user_id, full_name, role):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        v = validate_user_fields(user["username"], full_name, role)
+        if user["username"] == self.app_user and v["role"] != user["role"]:
+            raise ValueError("You cannot change your own role. Ask another Admin to do it.")
+        if user["role"] == "Admin" and v["role"] != "Admin" and self._admin_count() <= 1:
+            raise ValueError("There must always be at least one Admin account.")
+        self._execute("UPDATE users SET full_name = %s, role = %s WHERE user_id = %s",
+                      (v["full_name"], v["role"], user_id))
+        details = f"Updated account '{user['username']}'"
+        if v["role"] != user["role"]:
+            details += f" (role {user['role']} -> {v['role']})"
+        self._log("USER_UPDATED", "users", user_id, details)
+        return self._get_user(user_id)
+
+    def reset_user_password(self, user_id, new_password):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        validate_password(new_password)
+        self._execute("UPDATE users SET password_hash = SHA2(%s, 256) WHERE user_id = %s", (new_password, user_id))
+        self._log("PASSWORD_CHANGED", "users", user_id, f"Password reset for '{user['username']}'")
+        return True
+
+    def delete_user(self, user_id):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        if user["username"] == self.app_user:
+            raise ValueError("You cannot delete the account you are signed in with.")
+        if user["role"] == "Admin" and self._admin_count() <= 1:
+            raise ValueError("There must always be at least one Admin account.")
+        self._execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+        self._log("USER_DELETED", "users", user_id, f"Deleted {user['role']} account '{user['username']}'")
+        return True
+
+    def change_own_password(self, username, old_password, new_password):
+        """Any signed-in user may change their own password (old password required)."""
+        user = self.authenticate(username, old_password)
+        if not user:
+            raise ValueError("Your current password is incorrect.")
+        validate_password(new_password)
+        self._execute("UPDATE users SET password_hash = SHA2(%s, 256) WHERE user_id = %s",
+                      (new_password, user["user_id"]))
+        self._log("PASSWORD_CHANGED", "users", user["user_id"], f"'{user['username']}' changed their password")
+        return True
 
     # -------------------------------------------------------------
     # Trainers
@@ -229,6 +346,7 @@ class MySQLGymDatabase:
         return self._query_one("SELECT * FROM trainers WHERE trainer_id = %s", (trainer_id,))
 
     def add_trainer(self, full_name, phone, specialization, monthly_salary, hire_date):
+        self._require("trainer.add")
         v = validate_trainer_fields(full_name, phone, specialization, monthly_salary, hire_date)
         new_id, _ = self._execute(
             "INSERT INTO trainers (full_name, phone, specialization, monthly_salary, hire_date) "
@@ -238,6 +356,7 @@ class MySQLGymDatabase:
         return self.get_trainer_by_id(new_id)
 
     def update_trainer(self, trainer_id, full_name, phone, specialization, monthly_salary, hire_date):
+        self._require("trainer.edit")
         if not self.get_trainer_by_id(trainer_id):
             raise ValueError(f"Trainer with ID {trainer_id} not found.")
         v = validate_trainer_fields(full_name, phone, specialization, monthly_salary, hire_date)
@@ -250,6 +369,7 @@ class MySQLGymDatabase:
 
     def delete_trainer(self, trainer_id):
         """FK fk_members_trainer is ON DELETE SET NULL: assigned members become unassigned."""
+        self._require("trainer.delete")
         if not self.get_trainer_by_id(trainer_id):
             raise ValueError(f"Trainer with ID {trainer_id} not found.")
         reassigned = self._scalar("SELECT COUNT(*) FROM members WHERE trainer_id = %s", (trainer_id,))
@@ -282,6 +402,7 @@ class MySQLGymDatabase:
         return row
 
     def add_package(self, package_name, duration_days, fee, description):
+        self._require("package.add")
         v = validate_package_fields(package_name, duration_days, fee, description)
         new_id, _ = self._execute(
             "INSERT INTO packages (package_name, duration_days, fee, description) VALUES (%s, %s, %s, %s)",
@@ -290,6 +411,7 @@ class MySQLGymDatabase:
         return self.get_package_by_id(new_id)
 
     def update_package(self, package_id, package_name, duration_days, fee, description):
+        self._require("package.edit")
         if not self.get_package_by_id(package_id):
             raise ValueError(f"Package ID {package_id} not found.")
         v = validate_package_fields(package_name, duration_days, fee, description)
@@ -302,6 +424,7 @@ class MySQLGymDatabase:
 
     def delete_package(self, package_id):
         """FK fk_subscriptions_package is ON DELETE RESTRICT."""
+        self._require("package.delete")
         pkg = self.get_package_by_id(package_id)
         if not pkg:
             raise ValueError(f"Package ID {package_id} not found.")
@@ -339,6 +462,7 @@ class MySQLGymDatabase:
 
     def add_member(self, full_name, phone, email, gender, join_date, trainer_id=None,
                    emergency_contact_name="", emergency_contact_phone=""):
+        self._require("member.add")
         v = validate_member_fields(full_name, phone, email, gender, join_date,
                                    emergency_contact_name, emergency_contact_phone)
         new_id, _ = self._execute(
@@ -353,6 +477,7 @@ class MySQLGymDatabase:
 
     def update_member(self, member_id, full_name, phone, email, gender, join_date, trainer_id=None,
                       emergency_contact_name="", emergency_contact_phone=""):
+        self._require("member.edit")
         if not self.get_member_by_id(member_id):
             raise ValueError(f"Member ID {member_id} not found.")
         v = validate_member_fields(full_name, phone, email, gender, join_date,
@@ -369,6 +494,7 @@ class MySQLGymDatabase:
 
     def delete_member(self, member_id):
         """FK fk_subscriptions_member is ON DELETE CASCADE: the member's ledger rows go too."""
+        self._require("member.delete")
         if not self.get_member_by_id(member_id):
             raise ValueError(f"Member ID {member_id} not found.")
         cascaded = self._scalar("SELECT COUNT(*) FROM subscriptions WHERE member_id = %s", (member_id,))
@@ -404,6 +530,7 @@ class MySQLGymDatabase:
 
     def add_subscription(self, member_id, package_id, start_date_str, amount_paid, payment_method):
         """Insert a payment; end_date is computed by the database with DATE_ADD()."""
+        self._require("billing.record")
         start = validate_date(start_date_str, "Start date")
         amount, method = validate_payment(amount_paid, payment_method)
         if not self.get_member_by_id(member_id):
@@ -420,6 +547,7 @@ class MySQLGymDatabase:
         return self._query_one("SELECT * FROM subscriptions WHERE sub_id = %s", (new_id,))
 
     def delete_subscription(self, sub_id):
+        self._require("billing.void")
         _, rowcount = self._execute("DELETE FROM subscriptions WHERE sub_id = %s", (sub_id,))
         return rowcount > 0
 
@@ -458,6 +586,7 @@ class MySQLGymDatabase:
     # Audit log (filled by triggers)
     # -------------------------------------------------------------
     def get_audit_log(self, limit=500):
+        self._require("audit.view")
         return self._query(
             "SELECT log_id, event_time, app_user, action, table_name, record_id, details "
             "FROM audit_log ORDER BY log_id DESC LIMIT %s",

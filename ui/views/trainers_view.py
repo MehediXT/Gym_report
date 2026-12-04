@@ -4,6 +4,7 @@ Trainer Directory: profiles, specializations, payroll and workload
 """
 
 import customtkinter as ctk
+from core.common import format_taka
 from ui.theme import (
     set_enabled,
     COLORS, button, card, entry, kpi_card, page_header, selection_bar, table,
@@ -18,6 +19,7 @@ class TrainersView(ctk.CTkFrame):
         self.db = db
         self.app = app_controller
         self.trainers_cache = []
+        self.show_salary = self.app.can("trainer.salary.view")
         self.build_ui()
         self.refresh_data()
 
@@ -32,11 +34,10 @@ class TrainersView(ctk.CTkFrame):
         kpis = ctk.CTkFrame(self, fg_color="transparent")
         kpis.pack(fill="x", padx=28, pady=(0, 14))
         self.kpi = {}
-        for i, (key, label, accent) in enumerate([
-            ("count", "Trainers", "primary"),
-            ("assigned", "Members coached", "info"),
-            ("payroll", "Monthly payroll", "success"),
-        ]):
+        tiles = [("count", "Trainers", "primary"), ("assigned", "Members coached", "info")]
+        if self.show_salary:
+            tiles.append(("payroll", "Monthly payroll", "success"))
+        for i, (key, label, accent) in enumerate(tiles):
             kpis.grid_columnconfigure(i, weight=1, uniform="kpi")
             frame, value, caption = kpi_card(kpis, label, accent)
             frame.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 12, 0))
@@ -54,16 +55,13 @@ class TrainersView(ctk.CTkFrame):
         self.btn_delete.pack(side="right", padx=(8, 0))
         self.btn_edit.pack(side="right", padx=(8, 0))
 
-        wrap, self.tree = table(self, [
-            ("id", "ID", 60, "center"),
-            ("name", "Name", 180, "w"),
-            ("phone", "Phone", 130, "w"),
-            ("spec", "Specialization", 210, "w"),
-            ("salary", "Monthly salary", 120, "e"),
-            ("hire_date", "Hired", 100, "center"),
-            ("workload", "Active / total", 110, "center"),
-            ("members", "Assigned members", 260, "w"),
-        ])
+        columns = [("id", "ID", 60, "center"), ("name", "Name", 180, "w"), ("phone", "Phone", 130, "w"),
+                   ("spec", "Specialization", 210, "w")]
+        if self.show_salary:  # salaries are hidden from roles without trainer.salary.view (Staff)
+            columns.append(("salary", "Monthly salary", 120, "e"))
+        columns += [("hire_date", "Hired", 100, "center"), ("workload", "Active / total", 110, "center"),
+                    ("members", "Assigned members", 260, "w")]
+        wrap, self.tree = table(self, columns)
         wrap.pack(fill="both", expand=True, padx=28, pady=(0, 24))
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
@@ -80,9 +78,14 @@ class TrainersView(ctk.CTkFrame):
         self.kpi["count"][1].configure(text="on staff")
         self.kpi["assigned"][0].configure(text=str(assigned))
         self.kpi["assigned"][1].configure(text=f"{active} with a current plan")
-        self.kpi["payroll"][0].configure(text=f"${payroll:,.2f}")
-        self.kpi["payroll"][1].configure(text=f"avg ${payroll / n:,.0f} per trainer" if n else "")
+        if self.show_salary:
+            self.kpi["payroll"][0].configure(text=format_taka(payroll))
+            self.kpi["payroll"][1].configure(text=f"avg {format_taka(payroll / n, 0)} per trainer" if n else "")
         self.apply_filters()
+
+    def focus_search(self):
+        self.ent_search.focus_set()
+        self.ent_search.select_range(0, "end")
 
     def apply_filters(self):
         query = self.ent_search.get().strip().lower()
@@ -92,12 +95,12 @@ class TrainersView(ctk.CTkFrame):
             if query and not (query in t["full_name"].lower() or query in t["phone"].lower()
                               or query in t["specialization"].lower()):
                 continue
-            insert_row(self.tree, t["trainer_id"], (
-                t["trainer_id"], t["full_name"], t["phone"], t["specialization"],
-                f"${t['monthly_salary']:,.2f}", t["hire_date"],
-                f"{t['active_count']} / {t['assigned_count']}",
-                ", ".join(t["assigned_members"]) or "—",
-            ), shown)
+            row = [t["trainer_id"], t["full_name"], t["phone"], t["specialization"]]
+            if self.show_salary:
+                row.append(format_taka(t["monthly_salary"]))
+            row += [t["hire_date"], f"{t['active_count']} / {t['assigned_count']}",
+                    ", ".join(t["assigned_members"]) or "—"]
+            insert_row(self.tree, t["trainer_id"], row, shown)
             shown += 1
         self.shown_count = shown
         self.on_select(None)
@@ -145,7 +148,11 @@ class TrainersView(ctk.CTkFrame):
             is_danger=True
         )
         if confirm.result:
-            reassigned = self.db.delete_trainer(trainer["trainer_id"])
+            try:
+                reassigned = self.db.delete_trainer(trainer["trainer_id"])
+            except ValueError as ex:
+                MessageDialog(self.winfo_toplevel(), title="Not allowed", message=str(ex), is_error=True)
+                return
             MessageDialog(self.winfo_toplevel(), title="Trainer deleted",
                           message=f"Trainer removed. {reassigned} member(s) are now unassigned.")
             self.app.notify_data_changed()

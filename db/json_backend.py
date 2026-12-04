@@ -11,13 +11,17 @@ import os
 import json
 from datetime import date, datetime, timedelta
 
-from common import (
+from core.common import (
     hash_password, validate_member_fields, validate_trainer_fields,
     validate_package_fields, validate_payment, validate_date,
     compute_subscription_status, calculate_end_date, last_n_months,
+    format_taka, check_permission, validate_user_fields, validate_password, ROLES,
+    LEGACY_PAYMENT_METHODS, OLD_DEMO_NAMES,
 )
+from db.demo_data import DEMO_USERS, DEMO_TRAINERS, DEMO_PACKAGES, DEMO_MEMBERS, DEMO_SUBSCRIPTIONS
 
-DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gym_data.json")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_FILE = os.path.join(ROOT_DIR, "data", "gym_data.json")
 
 
 def _d(days):
@@ -32,6 +36,7 @@ class GymDatabase:
         self.filepath = filepath
         self.backend_label = f"JSON file · {os.path.basename(filepath)}"
         self.app_user = None
+        self.app_role = None   # role of the signed-in user; None = internal/system call
         self.triggers_enabled = False  # the log is written by Python, not database triggers
         self.data = {"users": [], "trainers": [], "packages": [], "members": [], "subscriptions": [], "audit_log": []}
         self.load()
@@ -68,6 +73,13 @@ class GymDatabase:
             if "payment_date" not in s:
                 s["payment_date"] = s["start_date"]
                 changed = True
+            if s.get("payment_method") in LEGACY_PAYMENT_METHODS:
+                s["payment_method"] = LEGACY_PAYMENT_METHODS[s["payment_method"]]
+                changed = True
+        for u in self.data.get("users", []):
+            if u.get("full_name") in OLD_DEMO_NAMES:
+                u["full_name"] = OLD_DEMO_NAMES[u["full_name"]]
+                changed = True
         if changed:
             self.save()
 
@@ -80,73 +92,41 @@ class GymDatabase:
 
     def reset_to_demo_data(self):
         """Same demo data as sql/seed.sql, with dates relative to today."""
+        self._require("data.reset")
         users = [
-            {"user_id": 1, "username": "admin", "password_hash": hash_password("admin123"),
-             "role": "Admin", "full_name": "Marcus Vance (Administrator)"},
-            {"user_id": 2, "username": "staff", "password_hash": hash_password("staff123"),
-             "role": "Staff", "full_name": "Elena Rostova (Desk Staff)"},
-            {"user_id": 3, "username": "manager", "password_hash": hash_password("manager123"),
-             "role": "Manager", "full_name": "David Sterling (Operations Mgr)"},
+            {"user_id": uid, "username": u, "password_hash": hash_password(pw), "role": r, "full_name": n}
+            for uid, u, pw, r, n in DEMO_USERS
         ]
         trainers = [
             {"trainer_id": tid, "full_name": n, "phone": p, "specialization": s,
-             "monthly_salary": sal, "hire_date": h}
-            for tid, n, p, s, sal, h in [
-                (101, "Alex 'Titan' Rivera", "+1-555-0192", "Strength & Bodybuilding", 4500.0, "2023-01-15"),
-                (102, "Sarah Jenkins", "+1-555-0144", "HIIT & Cardio Conditioning", 4200.0, "2023-03-20"),
-                (103, "Liam Chen", "+1-555-0188", "CrossFit & Mobility", 4400.0, "2023-06-10"),
-                (104, "Priya Sharma", "+1-555-0131", "Yoga & Pilates", 3900.0, "2023-08-01"),
-                (105, "Marcus Brody", "+1-555-0177", "Athletic Rehab & Powerlifting", 4800.0, "2022-11-05"),
-            ]
+             "monthly_salary": float(sal), "hire_date": h}
+            for tid, n, p, s, sal, h in DEMO_TRAINERS
         ]
         packages = [
-            {"package_id": pid, "package_name": n, "duration_days": d, "fee": fee, "description": desc}
-            for pid, n, d, fee, desc in [
-                (1, "Monthly Starter", 30, 59.99, "Standard 30-day gym floor access with basic cardio and weights."),
-                (2, "Quarterly Pro", 90, 159.99, "90-day all-access membership including locker room and steam bath."),
-                (3, "Semi-Annual Elite", 180, 289.99, "6 months full access with complimentary nutrition consultation."),
-                (4, "Annual VIP Champion", 365, 499.99, "365 days unlimited 24/7 access, VIP lounge, guest passes, and towel service."),
-                (5, "Student Flex 30", 30, 39.99, "Discounted 30-day access for active students with valid ID."),
-            ]
+            {"package_id": pid, "package_name": n, "duration_days": d, "fee": float(fee), "description": desc}
+            for pid, n, d, fee, desc in DEMO_PACKAGES
         ]
         members = [
             {"member_id": mid, "full_name": n, "phone": p, "email": e, "gender": g, "join_date": j,
              "emergency_contact_name": ecn, "emergency_contact_phone": ecp, "trainer_id": t}
-            for mid, n, p, e, g, j, ecn, ecp, t in [
-                (1001, "Johnathan Miller", "+1-555-1101", "j.miller@example.com", "Male", "2024-01-10", "Laura Miller", "+1-555-2101", 101),
-                (1002, "Emily Watson", "+1-555-1102", "emily.w@example.com", "Female", "2024-02-15", "Mark Watson", "+1-555-2102", 102),
-                (1003, "Michael Chang", "+1-555-1103", "mchang@example.com", "Male", "2024-03-01", "Grace Chang", "+1-555-2103", 103),
-                (1004, "Sophia Rodriguez", "+1-555-1104", "sophia.r@example.com", "Female", "2024-04-12", "Carlos Rodriguez", "+1-555-2104", 104),
-                (1005, "David Kim", "+1-555-1105", "dkim@example.com", "Male", "2024-05-20", "Min-ji Kim", "+1-555-2105", 101),
-                (1006, "Chloe Bennett", "+1-555-1106", "chloe.b@example.com", "Female", "2024-06-18", "Oliver Bennett", "+1-555-2106", 102),
-                (1007, "Robert Downey", "+1-555-1107", "rdowney@example.com", "Male", "2024-07-04", "", "", None),
-                (1008, "Amina Al-Mansoor", "+1-555-1108", "amina.m@example.com", "Female", "2024-08-11", "Yusuf Al-Mansoor", "+1-555-2108", 104),
-                (1009, "Lucas Silva", "+1-555-1109", "lucas.s@example.com", "Male", "2024-09-02", "Ana Silva", "+1-555-2109", 105),
-                (1010, "Grace Hopper", "+1-555-1110", "grace.h@example.com", "Female", "2024-09-25", "", "", None),
-            ]
+            for mid, n, p, e, g, j, ecn, ecp, t in DEMO_MEMBERS
         ]
-        # (sub_id, member_id, package_id, start offset, end offset, amount, method)
-        subs = [
-            (5001, 1004, 1, -135, -105, 59.99, "Cash"),
-            (5002, 1006, 2, -160, -70, 159.99, "Credit Card"),
-            (5003, 1005, 1, -100, -70, 59.99, "UPI / Digital"),
-            (5004, 1003, 1, -118, -88, 59.99, "Debit Card"),
-            (5005, 1001, 4, -60, 305, 499.99, "Credit Card"),
-            (5006, 1002, 1, -26, 4, 59.99, "Debit Card"),
-            (5007, 1003, 2, -88, 2, 159.99, "Cash"),
-            (5008, 1004, 2, -45, 45, 159.99, "Bank Transfer"),
-            (5009, 1005, 1, -40, -10, 59.99, "Cash"),
-            (5010, 1006, 3, -70, 110, 289.99, "Credit Card"),
-            (5011, 1007, 5, -55, -25, 39.99, "Credit Card"),
-            (5012, 1008, 1, -12, 18, 59.99, "UPI / Digital"),
-            (5013, 1009, 1, -24, 6, 59.99, "Debit Card"),
-            (5014, 1010, 4, -115, 250, 499.99, "Bank Transfer"),
-        ]
+        duration = {p["package_id"]: p["duration_days"] for p in packages}
         subscriptions = [
             {"sub_id": sid, "member_id": mid, "package_id": pid, "payment_date": _d(start),
-             "start_date": _d(start), "end_date": _d(end), "amount_paid": amt, "payment_method": meth}
-            for sid, mid, pid, start, end, amt, meth in subs
+             "start_date": _d(start), "end_date": _d(start + duration[pid]),
+             "amount_paid": float(amt), "payment_method": meth}
+            for sid, mid, pid, start, amt, meth in DEMO_SUBSCRIPTIONS
         ]
+        # Staff accounts survive a demo reset; missing demo accounts are added back
+        # (same behaviour as INSERT IGNORE in sql/seed.sql)
+        existing = list(self.data.get("users") or [])
+        names = {u["username"].lower() for u in existing}
+        ids = {u["user_id"] for u in existing}
+        users = existing + [u for u in users if u["username"] not in names and u["user_id"] not in ids]
+        for u in users:
+            if u["full_name"] in OLD_DEMO_NAMES:
+                u["full_name"] = OLD_DEMO_NAMES[u["full_name"]]
         self.data = {"users": users, "trainers": trainers, "packages": packages,
                      "members": members, "subscriptions": subscriptions, "audit_log": []}
         self._log("DEMO_RESET", "all", None,
@@ -156,8 +136,13 @@ class GymDatabase:
     # -------------------------------------------------------------
     # Audit log (Python equivalent of sql/triggers.sql)
     # -------------------------------------------------------------
-    def set_session_user(self, username):
+    def set_session_user(self, username, role=None):
         self.app_user = username
+        self.app_role = role
+
+    def _require(self, permission):
+        """Server-side role check: the UI hides buttons, this stops the action itself."""
+        check_permission(self.app_role, permission)
 
     def _log(self, action, table_name, record_id, details):
         log = self.data.setdefault("audit_log", [])
@@ -169,6 +154,7 @@ class GymDatabase:
         })
 
     def get_audit_log(self, limit=500):
+        self._require("audit.view")
         return sorted(self.data.get("audit_log", []), key=lambda e: e["log_id"], reverse=True)[:limit]
 
     # -------------------------------------------------------------
@@ -181,6 +167,91 @@ class GymDatabase:
                 return {"user_id": u["user_id"], "username": u["username"], "role": u["role"],
                         "full_name": u.get("full_name", u["username"])}
         return None
+
+    # -------------------------------------------------------------
+    # Staff accounts (Admin only, except changing your own password)
+    # -------------------------------------------------------------
+    @staticmethod
+    def _public_user(u):
+        return {"user_id": u["user_id"], "username": u["username"], "role": u["role"],
+                "full_name": u.get("full_name", u["username"])}
+
+    def _get_user(self, user_id):
+        user = next((u for u in self.data["users"] if u["user_id"] == user_id), None)
+        if not user:
+            raise ValueError(f"User ID {user_id} not found.")
+        return user
+
+    def _admin_count(self):
+        return sum(1 for u in self.data["users"] if u["role"] == "Admin")
+
+    def get_all_users(self):
+        self._require("user.manage")
+        order = {r: i for i, r in enumerate(ROLES)}
+        return [self._public_user(u) for u in
+                sorted(self.data["users"], key=lambda u: (order.get(u["role"], 9), u["username"].lower()))]
+
+    def add_user(self, username, full_name, role, password):
+        self._require("user.manage")
+        v = validate_user_fields(username, full_name, role)
+        validate_password(password)
+        if any(u["username"].lower() == v["username"].lower() for u in self.data["users"]):
+            raise ValueError("Constraint Violation (UNIQUE): Username already exists.")
+        new_id = max([u["user_id"] for u in self.data["users"]] + [0]) + 1
+        user = {"user_id": new_id, "username": v["username"], "password_hash": hash_password(password),
+                "role": v["role"], "full_name": v["full_name"]}
+        self.data["users"].append(user)
+        self._log("USER_ADDED", "users", new_id, f"Created {v['role']} account '{v['username']}' ({v['full_name']})")
+        self.save()
+        return self._public_user(user)
+
+    def update_user(self, user_id, full_name, role):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        v = validate_user_fields(user["username"], full_name, role)
+        if user["username"] == self.app_user and v["role"] != user["role"]:
+            raise ValueError("You cannot change your own role. Ask another Admin to do it.")
+        if user["role"] == "Admin" and v["role"] != "Admin" and self._admin_count() <= 1:
+            raise ValueError("There must always be at least one Admin account.")
+        details = f"Updated account '{user['username']}'"
+        if v["role"] != user["role"]:
+            details += f" (role {user['role']} -> {v['role']})"
+        user.update(full_name=v["full_name"], role=v["role"])
+        self._log("USER_UPDATED", "users", user_id, details)
+        self.save()
+        return self._public_user(user)
+
+    def reset_user_password(self, user_id, new_password):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        validate_password(new_password)
+        user["password_hash"] = hash_password(new_password)
+        self._log("PASSWORD_CHANGED", "users", user_id, f"Password reset for '{user['username']}'")
+        self.save()
+        return True
+
+    def delete_user(self, user_id):
+        self._require("user.manage")
+        user = self._get_user(user_id)
+        if user["username"] == self.app_user:
+            raise ValueError("You cannot delete the account you are signed in with.")
+        if user["role"] == "Admin" and self._admin_count() <= 1:
+            raise ValueError("There must always be at least one Admin account.")
+        self.data["users"] = [u for u in self.data["users"] if u["user_id"] != user_id]
+        self._log("USER_DELETED", "users", user_id, f"Deleted {user['role']} account '{user['username']}'")
+        self.save()
+        return True
+
+    def change_own_password(self, username, old_password, new_password):
+        """Any signed-in user may change their own password (old password required)."""
+        if not self.authenticate(username, old_password):
+            raise ValueError("Your current password is incorrect.")
+        validate_password(new_password)
+        user = next(u for u in self.data["users"] if u["username"].lower() == username.strip().lower())
+        user["password_hash"] = hash_password(new_password)
+        self._log("PASSWORD_CHANGED", "users", user["user_id"], f"'{user['username']}' changed their password")
+        self.save()
+        return True
 
     # -------------------------------------------------------------
     # Trainers
@@ -206,6 +277,7 @@ class GymDatabase:
         return next((t for t in self.data["trainers"] if t["trainer_id"] == trainer_id), None)
 
     def add_trainer(self, full_name, phone, specialization, monthly_salary, hire_date):
+        self._require("trainer.add")
         v = validate_trainer_fields(full_name, phone, specialization, monthly_salary, hire_date)
         if any(t["phone"] == v["phone"] for t in self.data["trainers"]):
             raise ValueError("Constraint Violation (UNIQUE): This phone number is already used by another trainer.")
@@ -216,6 +288,7 @@ class GymDatabase:
         return trainer
 
     def update_trainer(self, trainer_id, full_name, phone, specialization, monthly_salary, hire_date):
+        self._require("trainer.edit")
         trainer = self.get_trainer_by_id(trainer_id)
         if not trainer:
             raise ValueError(f"Trainer with ID {trainer_id} not found.")
@@ -228,6 +301,7 @@ class GymDatabase:
 
     def delete_trainer(self, trainer_id):
         """ON DELETE SET NULL for members assigned to this trainer."""
+        self._require("trainer.delete")
         trainer = self.get_trainer_by_id(trainer_id)
         if not trainer:
             raise ValueError(f"Trainer with ID {trainer_id} not found.")
@@ -265,6 +339,7 @@ class GymDatabase:
             raise ValueError("Constraint Violation (UNIQUE): A package with this name already exists.")
 
     def add_package(self, package_name, duration_days, fee, description):
+        self._require("package.add")
         v = validate_package_fields(package_name, duration_days, fee, description)
         self._check_package_name(v["package_name"])
         new_id = max([p["package_id"] for p in self.data["packages"]] + [0]) + 1
@@ -274,6 +349,7 @@ class GymDatabase:
         return package
 
     def update_package(self, package_id, package_name, duration_days, fee, description):
+        self._require("package.edit")
         pkg = self.get_package_by_id(package_id)
         if not pkg:
             raise ValueError(f"Package ID {package_id} not found.")
@@ -281,13 +357,14 @@ class GymDatabase:
         self._check_package_name(v["package_name"], exclude_id=package_id)
         if float(pkg["fee"]) != v["fee"]:
             self._log("PRICE_CHANGED", "packages", package_id,
-                      f"{v['package_name']} fee ${float(pkg['fee']):.2f} -> ${v['fee']:.2f}")
+                      f"{v['package_name']} fee {format_taka(pkg['fee'])} -> {format_taka(v['fee'])}")
         pkg.update(v)
         self.save()
         return pkg
 
     def delete_package(self, package_id):
         """ON DELETE RESTRICT: refuse while subscriptions reference the package."""
+        self._require("package.delete")
         pkg = self.get_package_by_id(package_id)
         if not pkg:
             raise ValueError(f"Package ID {package_id} not found.")
@@ -349,6 +426,7 @@ class GymDatabase:
 
     def add_member(self, full_name, phone, email, gender, join_date, trainer_id=None,
                    emergency_contact_name="", emergency_contact_phone=""):
+        self._require("member.add")
         v = validate_member_fields(full_name, phone, email, gender, join_date,
                                    emergency_contact_name, emergency_contact_phone)
         self._check_member_phone(v["phone"])
@@ -362,6 +440,7 @@ class GymDatabase:
 
     def update_member(self, member_id, full_name, phone, email, gender, join_date, trainer_id=None,
                       emergency_contact_name="", emergency_contact_phone=""):
+        self._require("member.edit")
         member = self.get_member_by_id(member_id)
         if not member:
             raise ValueError(f"Member ID {member_id} not found.")
@@ -383,6 +462,7 @@ class GymDatabase:
 
     def delete_member(self, member_id):
         """ON DELETE CASCADE: remove the member's subscriptions as well."""
+        self._require("member.delete")
         member = self.get_member_by_id(member_id)
         if not member:
             raise ValueError(f"Member ID {member_id} not found.")
@@ -421,6 +501,7 @@ class GymDatabase:
         return max(today, latest["end_date"]) if latest else today
 
     def add_subscription(self, member_id, package_id, start_date_str, amount_paid, payment_method):
+        self._require("billing.record")
         start = validate_date(start_date_str, "Start date")
         amount, method = validate_payment(amount_paid, payment_method)
         if not self.get_member_by_id(member_id):
@@ -437,17 +518,18 @@ class GymDatabase:
         }
         self.data["subscriptions"].append(sub)
         self._log("PAYMENT_RECORDED", "subscriptions", new_id,
-                  f"{self.get_member_by_id(int(member_id))['full_name']} paid ${amount:.2f} ({method}) for "
+                  f"{self.get_member_by_id(int(member_id))['full_name']} paid {format_taka(amount)} ({method}) for "
                   f"{package['package_name']}, valid {start} to {sub['end_date']}")
         self.save()
         return sub
 
     def delete_subscription(self, sub_id):
+        self._require("billing.void")
         sub = next((s for s in self.data["subscriptions"] if s["sub_id"] == sub_id), None)
         if sub:
             mem = self.get_member_by_id(sub["member_id"]) or {}
             self._log("PAYMENT_VOIDED", "subscriptions", sub_id,
-                      f"Voided ${sub['amount_paid']:.2f} payment of {mem.get('full_name', 'member #%s' % sub['member_id'])} "
+                      f"Voided {format_taka(sub['amount_paid'])} payment of {mem.get('full_name', 'member #%s' % sub['member_id'])} "
                       f"({sub['start_date']} to {sub['end_date']})")
         before = len(self.data["subscriptions"])
         self.data["subscriptions"] = [s for s in self.data["subscriptions"] if s["sub_id"] != sub_id]
