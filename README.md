@@ -6,9 +6,6 @@ A desktop application (Python + CustomTkinter) backed by a **3NF MySQL / MariaDB
 
 > 🪟 **On Windows?** Jump to [Run on Windows (step by step)](#-run-on-windows-step-by-step).
 >
-> 📘 **Want to understand the code?** Read [docs/CODEBASE_GUIDE.md](docs/CODEBASE_GUIDE.md) — architecture, how the
-> database connection works, every table/view/trigger, and step-by-step walkthroughs of each feature.
-
 ---
 
 ## 🚀 Key Highlights
